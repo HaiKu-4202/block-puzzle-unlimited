@@ -10,6 +10,7 @@
 document.addEventListener('gesturechange', e => e.preventDefault(), {capture:true, passive:false});
 </script>
 <meta name="theme-color" content="#fff7ea">
+<meta name="version" content="2.0.0">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title data-i18n="game.title">블록 퍼즐</title>
@@ -372,7 +373,7 @@ html:lang(zh){font-family:system-ui,sans-serif}
 </div></div>
 <button id="reload" data-i18n="reload">화면을 다시 불러오기</button>
 <script src="game-i18n.js?v=2"></script>
-<script src="messages.js?v=18"></script>
+<script src="messages.js?v=19"></script>
 <script>
 const gameText = createGameI18n({
   messages: blockPuzzleMessages,
@@ -618,6 +619,15 @@ function cutOptions(cells, w, h) {
   for (let k = 1; k < w; k++) opts.push({ axis: 'v', k, parts: partsFor(cells, 'v', k) });
   for (let k = 1; k < h; k++) opts.push({ axis: 'h', k, parts: partsFor(cells, 'h', k) });
   return opts;
+}
+// Can this shape (a whole block or a piece left by an earlier cut) be cut again?
+// True when some seam has at least one pair of joined cells across it, which is
+// exactly what seamFromStroke needs; single cells and detached shapes cannot be cut.
+function hasAnySeam(cells, w, h) {
+  const set = new Set(cells.map(c => c[0] + ',' + c[1]));
+  for (let k = 1; k < w; k++) for (let y = 0; y < h; y++) if (set.has((k - 1) + ',' + y) && set.has(k + ',' + y)) return true;
+  for (let k = 1; k < h; k++) for (let x = 0; x < w; x++) if (set.has(x + ',' + (k - 1)) && set.has(x + ',' + k)) return true;
+  return false;
 }
 
 /* ---------- 1c. solver: exact cover with optional one-seam cuts ---------- */
@@ -2400,6 +2410,8 @@ function localDrop(p, x, y, prev) {
 function targetOf(p) {
   const plan = G.plan[p.block]; if (!plan) return { bad: true };
   if (!p.isPart) { if (plan.type === 'whole') return { pos: plan.pos }; if (plan.type === 'decoy') return { pos: null }; return { needCut: plan.seam }; }
+  // Pieces cut more than once leave the generated plan; hints fall back to the solver for them.
+  if ((p.cutDepth || 1) > 1) return { bad: true };
   if (plan.type !== 'cut' || plan.seam.axis !== p.cut.axis || plan.seam.k !== p.cut.k) return plan.type === 'decoy' ? { pos: null } : { bad: true };
   return { pos: plan.keep[p.side] || null };
 }
@@ -3199,7 +3211,7 @@ function fitsSomewhere(cells, w, h, occ) {
 }
 function hasPlace(p, occ) {
   if (fitsSomewhere(p.cells, p.w, p.h, occ)) return true;
-  if (G.cutsLeft > 0 && p.canCut && !p.isPart) for (const o of cutOptions(p.cells, p.w, p.h)) for (const pt of o.parts) if (fitsSomewhere(pt.cells, pt.w, pt.h, occ)) return true;
+  if (G.cutsLeft > 0 && p.canCut) for (const o of cutOptions(p.cells, p.w, p.h)) for (const pt of o.parts) if (fitsSomewhere(pt.cells, pt.w, pt.h, occ)) return true;
   return false;
 }
 let doomSig = '';
@@ -4313,7 +4325,7 @@ function performCut(p, seam) {
   F.srcW = p.w; F.srcH = p.h; F.color = p.color; F.gapBase = SP ? SP.st.rigid : 0; F.tiltBase = SP ? SP.st.tilt : 0;
   const rootW = p.m.root.position.clone(), sc = p.sc, faces = SP && SP.faces ? SP.faces : tornFaces(p.face, parts, p.w, p.h);
   const out = parts.map((pt, i) => {
-    const q = newPiece({ cells: pt.cells, w: pt.w, h: pt.h, color: p.color, block: p.block, isPart: true, canCut: false, hasFace: !!(faces[i] && faces[i].feats), faceSpec: faces[i] || null, faceMain: i === faces.main, side: pt.side, x0: pt.x0, y0: pt.y0, cut: { axis: seam.axis, k: seam.k, srcCells: p.cells, srcW: p.w, srcH: p.h, idx: i, texSeed: p.texSeed }, cutAt: G.time, drips: sl[i].drips, spurts: sl[i].spurts, texSeed: p.texSeed, seed: p.seed + i * 1.7 });
+    const q = newPiece({ cells: pt.cells, w: pt.w, h: pt.h, color: p.color, block: p.block, isPart: true, canCut: hasAnySeam(pt.cells, pt.w, pt.h), cutDepth: (p.cutDepth || 0) + 1, hasFace: !!(faces[i] && faces[i].feats), faceSpec: faces[i] || null, faceMain: i === faces.main, side: pt.side, x0: pt.x0, y0: pt.y0, cut: { axis: seam.axis, k: seam.k, srcCells: p.cells, srcW: p.w, srcH: p.h, idx: i, texSeed: p.texSeed }, cutAt: G.time, drips: sl[i].drips, spurts: sl[i].spurts, texSeed: p.texSeed, seed: p.seed + i * 1.7 });
     buildModel(q, { geo: sl[i].geo, topTex: p.m.topTex, rest: SP ? SP.halves[i].rest : null }); if (SP) tornRide(q, SP, SP.halves[i]);
     if (sl[i].spurts.length) addStubs(q, sl[i].spurts.slice(0, 2));
     if (SP) splitGive(F, i, q); else tornRim(q, pt, p, seam.axis, seam.k, sl[i].loops, F.style);
